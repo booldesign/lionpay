@@ -1,0 +1,17 @@
+# Go
+*.test
+*.out
+coverage.*
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
+
+# Local env
+*.env
+!*.env.example
+
+# OpenSpec 变更记录只在本地用，不入库
+/openspec/
+/.claude/
