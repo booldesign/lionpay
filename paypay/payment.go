@@ -92,7 +92,16 @@ type CreateCodeResponse struct {
 }
 
 // CreateCode 创建付款码（POST /v2/codes，官方超时 30 秒）。
-// 同一个 merchantPaymentId 重复调用，PayPay 返回上一次的结果（幂等）。
+//
+// 幂等按整段请求算，不只看 merchantPaymentId（2026-10 沙盒实测）：
+//   - 整段请求（含 RequestedAt）与上一次完全相同 → 回放同一个付款码；
+//   - 同一单号下还有「未过期且未付款」的码，而请求有任何字段不同 → 400 DUPLICATE_DYNAMIC_QR_REQUEST；
+//   - 上一个码已作废（DeleteCode）或已过期 → 可以再建；
+//   - 单号已付款成功时再建仍会成功，并把已完成的付款盖住（查单变成新码的 CREATED），再建前务必先查单。
+//
+// RequestedAt 留 0 时自动填当前时间，这意味着两次「同一意图」的调用不会被视为同一请求；
+// 调用方要靠重试回放同一个码，必须自己传固定的 RequestedAt（例如本地订单的创建时间）。
+// 付款码有效期由 PayPay 固定（沙盒实测 5 分钟），过期后查单仍是 CREATED，不会变成 EXPIRED。
 func (c *Client) CreateCode(ctx context.Context, in CreateCodeRequest) (*CreateCodeResponse, error) {
 	if in.Amount.Currency == "" {
 		in.Amount.Currency = CurrencyJPY
@@ -114,6 +123,8 @@ func (c *Client) CreateCode(ctx context.Context, in CreateCodeRequest) (*CreateC
 }
 
 // DeleteCode 作废一个还没付款的付款码（DELETE /v2/codes/{codeId}，官方超时 15 秒）。
+// 这是真正的「关单」：作废后付款页立即不可用、查单返回 400 DYNAMIC_QR_PAYMENT_NOT_FOUND，同一单号可以再建。
+// 要阻止用户继续付款用它，不要用 CancelPayment。
 func (c *Client) DeleteCode(ctx context.Context, codeID string) error {
 	return c.do(ctx, http.MethodDelete, "/v2/codes/"+url.PathEscape(codeID), nil, nil, nil, 15*time.Second)
 }
@@ -147,57 +158,11 @@ func (c *Client) GetPaymentDetails(ctx context.Context, merchantPaymentID string
 }
 
 // CancelPayment 取消一笔付款（DELETE /v2/payments/{merchantPaymentId}，官方超时 15 秒）。
-// 响应 202 只表示「已受理」，取消是异步的，必须回查 status==FAILED 才算取消成功。
-// 只在「创建超时、状态未知」等异常兜底时用；正常退单一律走 Refund。
+// 它不是关单：对还没付款的码调用之后，用户照样能付款成功（2026-10 沙盒实测），查单仍是 CREATED，
+// 码也没有被释放，未过期前同单号再建仍报 DUPLICATE_DYNAMIC_QR_REQUEST。官方定义它是「创建付款的结果不确定时用来撤销」，
+// 截止时间官方三处口径不一，按最保守的次日 00:14:59（日本时间）处理；响应 202 只表示受理、取消是异步的，
+// 必须回查 status==FAILED 才算成功。
+// 要阻止付款用 DeleteCode；正常退单一律走 Refund。
 func (c *Client) CancelPayment(ctx context.Context, merchantPaymentID string) error {
 	return c.do(ctx, http.MethodDelete, "/v2/payments/"+url.PathEscape(merchantPaymentID), nil, nil, nil, 15*time.Second)
-}
-
-// ErrPollTimeout 表示轮询到截止时间仍未到终态；本地应记为「超时未付」，之后仍可能由回调或对账补上。
-var ErrPollTimeout = errors.New("paypay: poll timeout, payment still not final")
-
-// PollOptions 控制轮询。
-type PollOptions struct {
-	Interval time.Duration // 查询间隔；0 取默认 4 秒（官方建议 4～5 秒）
-	Deadline time.Time     // 截止时间；通常取付款码的 ExpiryDate 再多给一两个间隔。零值表示只受 ctx 约束
-}
-
-const defaultPollInterval = 4 * time.Second
-
-// PollPayment 反复查单直到终态、截止或 ctx 结束。
-// 返回 ErrPollTimeout 时同时返回最后一次查到的详情；若截止前从未查成功过，详情为 nil 且错误里包着最后一次查询错误。
-// 确定性错误（如查无此单）立即返回。
-func (c *Client) PollPayment(ctx context.Context, merchantPaymentID string, o PollOptions) (*PaymentDetails, error) {
-	interval := o.Interval
-	if interval <= 0 {
-		interval = defaultPollInterval
-	}
-	var (
-		last    *PaymentDetails
-		lastErr error
-	)
-	for {
-		d, err := c.GetPaymentDetails(ctx, merchantPaymentID)
-		if err == nil {
-			last, lastErr = d, nil
-			if IsFinal(d.Status) {
-				return d, nil
-			}
-		} else if !IsRetryable(err) {
-			return nil, err
-		} else {
-			lastErr = err
-		}
-		if !o.Deadline.IsZero() && time.Now().After(o.Deadline) {
-			if last == nil && lastErr != nil {
-				return nil, fmt.Errorf("%w: last query error: %w", ErrPollTimeout, lastErr)
-			}
-			return last, ErrPollTimeout
-		}
-		select {
-		case <-ctx.Done():
-			return last, ctx.Err()
-		case <-time.After(interval):
-		}
-	}
 }

@@ -10,8 +10,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -36,12 +38,14 @@ const (
 
 // Client 持有一个商户的凭证与 HTTP 客户端。并发安全。
 type Client struct {
-	apiKey     string
-	apiSecret  string
-	merchantID string
-	baseURL    string
-	httpClient *http.Client
-	debug      func(string)
+	apiKey         string
+	apiSecret      string
+	merchantID     string
+	env            Env
+	baseURL        string
+	httpClient     *http.Client
+	debug          func(string)
+	extraSourceIPs []string // WithTrustedSourceIPs 追加的回调来源 IP，已规范化
 }
 
 // Option 配置 Client。
@@ -63,6 +67,25 @@ func WithBaseURL(u string) Option { return func(c *Client) { c.baseURL = u } }
 // 不会输出 Authorization 头与密钥。生产环境请勿开启。
 func WithDebugLogger(fn func(string)) Option { return func(c *Client) { c.debug = fn } }
 
+// WithTrustedSourceIPs 在官方回调来源名单之外追加调用方自己维护的 IP，与官方名单合并、不替换；
+// 多次传入累加。用途：PayPay 变更来源 IP 而本库尚未发版时，调用方可先通过配置放行，从配置里拿掉即为删除。
+// 条目去掉首尾空白，空条目忽略；非法 IP 会 panic，配置错误应在启动期暴露。
+func WithTrustedSourceIPs(ips ...string) Option {
+	return func(c *Client) {
+		for _, raw := range ips {
+			s := strings.TrimSpace(raw)
+			if s == "" {
+				continue
+			}
+			ip := net.ParseIP(s)
+			if ip == nil {
+				panic(fmt.Sprintf("paypay: WithTrustedSourceIPs: %q is not an IP address", raw))
+			}
+			c.extraSourceIPs = append(c.extraSourceIPs, ip.String())
+		}
+	}
+}
+
 // NewClient 创建客户端。env 必须是 Sandbox 或 Production，传零值或其他值会 panic：
 // 环境配置错误应在启动期暴露，而不是静默选中生产环境。
 func NewClient(apiKey, apiSecret, merchantID string, env Env, opts ...Option) *Client {
@@ -70,6 +93,7 @@ func NewClient(apiKey, apiSecret, merchantID string, env Env, opts ...Option) *C
 		apiKey:     apiKey,
 		apiSecret:  apiSecret,
 		merchantID: merchantID,
+		env:        env,
 		// 官方要求创建付款码的读超时不小于 30 秒；整体 35 秒，各接口再用 ctx 收紧。
 		httpClient: &http.Client{Timeout: 35 * time.Second},
 	}

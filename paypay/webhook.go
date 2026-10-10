@@ -1,10 +1,10 @@
 package paypay
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 )
 
 // PayPay 公布的回调来源 IP（开发者问答 4414062832143，2026-05-29 版）。
@@ -30,11 +30,33 @@ func WebhookSourceIPs(env Env) []string {
 	return append([]string(nil), src...)
 }
 
-// IsTrustedSourceIP 判断 ip 是否在指定环境的官方来源列表里。
-// 传入的应是纯 IP（不带端口、不带空白）；经负载均衡时请先从可信代理写入的 X-Forwarded-For 取出真实来源。
-func IsTrustedSourceIP(env Env, ip string) bool {
-	for _, allowed := range WebhookSourceIPs(env) {
-		if ip == allowed {
+// TrustedSourceIPs 返回本客户端环境的官方来源名单与 WithTrustedSourceIPs 追加名单合并、去重后的副本。
+func (c *Client) TrustedSourceIPs() []string {
+	out := WebhookSourceIPs(c.env)
+	seen := make(map[string]bool, len(out)+len(c.extraSourceIPs))
+	for _, ip := range out {
+		seen[ip] = true
+	}
+	for _, ip := range c.extraSourceIPs {
+		if !seen[ip] {
+			seen[ip] = true
+			out = append(out, ip)
+		}
+	}
+	return out
+}
+
+// IsTrustedSourceIP 判断 ip 是否在 TrustedSourceIPs 里。
+// 传入的应是纯 IP（不带端口、不带空白），否则一律不可信；经负载均衡时请先从可信代理写入的 X-Forwarded-For 取出真实来源。
+// IPv4 映射的 IPv6 写法（::ffff:a.b.c.d）按同一地址处理。
+func (c *Client) IsTrustedSourceIP(ip string) bool {
+	parsed := net.ParseIP(ip)
+	if parsed == nil {
+		return false
+	}
+	want := parsed.String()
+	for _, allowed := range c.TrustedSourceIPs() {
+		if want == allowed {
 			return true
 		}
 	}
@@ -73,13 +95,4 @@ func ParseWebhook(body []byte) (*WebhookTransaction, error) {
 		return nil, fmt.Errorf("%w: missing merchant_order_id", ErrWebhookInvalid)
 	}
 	return &ev, nil
-}
-
-// ConfirmWebhook 用回调里的商户付款单号回查付款详情并返回。
-// 落账请以返回值的 Status / Amount / PaymentID 为准，不要用回调载荷里的值。
-func (c *Client) ConfirmWebhook(ctx context.Context, ev *WebhookTransaction) (*PaymentDetails, error) {
-	if ev == nil || ev.MerchantOrderID == "" {
-		return nil, fmt.Errorf("%w: missing merchant_order_id", ErrWebhookInvalid)
-	}
-	return c.GetPaymentDetails(ctx, ev.MerchantOrderID)
 }

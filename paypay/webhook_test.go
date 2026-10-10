@@ -1,9 +1,6 @@
 package paypay
 
 import (
-	"context"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 )
 
@@ -44,43 +41,84 @@ func TestParseWebhook_RejectsInvalidPayloads(t *testing.T) {
 	}
 }
 
-func TestWebhookSourceIPs_And_IsTrustedSourceIP(t *testing.T) {
+func TestWebhookSourceIPs_OfficialListsAreCopies(t *testing.T) {
 	if len(WebhookSourceIPs(Production)) != 6 || len(WebhookSourceIPs(Sandbox)) != 6 {
 		t.Fatalf("official lists have 6 IPs each")
 	}
-	for _, ip := range WebhookSourceIPs(Production) {
-		if !IsTrustedSourceIP(Production, ip) {
-			t.Fatalf("production ip %s must be trusted", ip)
-		}
-		if IsTrustedSourceIP(Sandbox, ip) {
-			t.Fatalf("production ip %s must not be trusted in sandbox", ip)
-		}
-	}
-	for _, bad := range []string{"", "1.2.3.4", "52.68.128.84:443", " 52.68.128.84"} {
-		if IsTrustedSourceIP(Production, bad) {
-			t.Fatalf("%q must not be trusted", bad)
-		}
+	got := WebhookSourceIPs(Production)
+	got[0] = "tampered"
+	if WebhookSourceIPs(Production)[0] == "tampered" {
+		t.Fatalf("WebhookSourceIPs must return a copy")
 	}
 }
 
-// 回查以查单结果为准：回调说 COMPLETED，查单说 FAILED → 返回 FAILED。
-func TestConfirmWebhook_UsesPaymentDetailsNotPayload(t *testing.T) {
-	var gotPath string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath = r.URL.Path
-		_, _ = w.Write([]byte(`{"resultInfo":{"code":"SUCCESS"},"data":{"status":"FAILED","merchantPaymentId":"mp-1"}}`))
-	}))
-	defer srv.Close()
-	c := NewClient("k", "s", "m", Sandbox, WithBaseURL(srv.URL))
-	ev, _ := ParseWebhook([]byte(sampleWebhook))
-	d, err := c.ConfirmWebhook(context.Background(), ev)
-	if err != nil {
-		t.Fatalf("ConfirmWebhook: %v", err)
+// 客户端按自己的环境判断：生产 IP 在生产客户端可信、在沙盒客户端不可信；带端口、带空白、空串都不可信。
+func TestClient_IsTrustedSourceIP_FollowsClientEnv(t *testing.T) {
+	prod := NewClient("k", "s", "m", Production)
+	sb := NewClient("k", "s", "m", Sandbox)
+	for _, ip := range WebhookSourceIPs(Production) {
+		if !prod.IsTrustedSourceIP(ip) {
+			t.Fatalf("production ip %s must be trusted by a production client", ip)
+		}
+		if sb.IsTrustedSourceIP(ip) {
+			t.Fatalf("production ip %s must not be trusted by a sandbox client", ip)
+		}
 	}
-	if gotPath != "/v2/codes/payments/mp-1" {
-		t.Fatalf("must query by merchant_order_id, got %s", gotPath)
+	for _, ip := range WebhookSourceIPs(Sandbox) {
+		if !sb.IsTrustedSourceIP(ip) {
+			t.Fatalf("sandbox ip %s must be trusted by a sandbox client", ip)
+		}
 	}
-	if d.Status != StatusFailed {
-		t.Fatalf("must trust the query result, got %s", d.Status)
+	for _, bad := range []string{"", "1.2.3.4", "52.68.128.84:443", " 52.68.128.84", "not-an-ip"} {
+		if prod.IsTrustedSourceIP(bad) {
+			t.Fatalf("%q must not be trusted", bad)
+		}
 	}
+	// IPv4 映射的 IPv6 写法是同一个地址，应当可信。
+	if !prod.IsTrustedSourceIP("::ffff:52.68.128.84") {
+		t.Fatalf("ipv4-mapped form of an official ip must be trusted")
+	}
+}
+
+// 追加名单与官方名单合并、不替换；条目去掉首尾空白、空条目忽略；只影响本客户端。
+func TestWithTrustedSourceIPs_AppendsToOfficialList(t *testing.T) {
+	c := NewClient("k", "s", "m", Production, WithTrustedSourceIPs("203.0.113.7", " 203.0.113.8 ", ""))
+	for _, ip := range []string{"203.0.113.7", "203.0.113.8"} {
+		if !c.IsTrustedSourceIP(ip) {
+			t.Fatalf("appended ip %s must be trusted", ip)
+		}
+	}
+	for _, ip := range WebhookSourceIPs(Production) {
+		if !c.IsTrustedSourceIP(ip) {
+			t.Fatalf("official ip %s must still be trusted after appending", ip)
+		}
+	}
+	if got := c.TrustedSourceIPs(); len(got) != 8 {
+		t.Fatalf("TrustedSourceIPs = %v, want 6 official + 2 appended", got)
+	}
+	other := NewClient("k", "s", "m", Production)
+	if other.IsTrustedSourceIP("203.0.113.7") {
+		t.Fatalf("appending on one client must not leak into another")
+	}
+}
+
+// 多次传同一选项可累加；与官方名单或彼此重复的条目只算一次。
+func TestWithTrustedSourceIPs_DedupAcrossOptions(t *testing.T) {
+	c := NewClient("k", "s", "m", Production,
+		WithTrustedSourceIPs("203.0.113.7", "52.68.128.84"),
+		WithTrustedSourceIPs("203.0.113.7"),
+	)
+	if got := c.TrustedSourceIPs(); len(got) != 7 {
+		t.Fatalf("TrustedSourceIPs = %v, want 6 official + 1 appended", got)
+	}
+}
+
+// 非法 IP 是配置错误，构造期就 panic，与 NewClient 对错误 env 的处理一致。
+func TestWithTrustedSourceIPs_PanicsOnInvalidIP(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatalf("want panic on invalid ip")
+		}
+	}()
+	NewClient("k", "s", "m", Production, WithTrustedSourceIPs("52.68.128.84:443"))
 }
