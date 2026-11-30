@@ -5,6 +5,7 @@
 | 子包 | 渠道 | 状态 |
 |---|---|---|
 | `paypay` | PayPay Open Payment API（Web Payment / Web Cashier） | 可用 |
+| `tappay` | TapPay 后端接口（Direct Pay 信用卡：扣款、退款、交易查询、操作历史） | 可用 |
 
 ## 风格约定
 
@@ -136,6 +137,27 @@ func handler(w http.ResponseWriter, r *http.Request) {
 | `paypay.IsRetryable(err)` | 网络错误、429、5xx 为真 | 重试次数与退避由使用方自己实现 |
 | `paypay.ErrCurrencyNotJPY` | 币种不是 JPY，本地拦截未发请求 | PayPay 只收整数日元 |
 
+## tappay 用法
+
+```go
+import "github.com/booldesign/lionpay/tappay"
+
+cli := tappay.NewClient(partnerKey, merchantID, tappay.Sandbox) // 或 tappay.Production；零值 panic
+ctx, cancel := context.WithTimeout(ctx, 30*time.Second)          // ctx 没有截止时间时默认 30 秒
+defer cancel()
+
+resp, err := cli.PayByPrime(ctx, tappay.PayByPrimeRequest{Prime: prime, Amount: 1200, /* ... */})
+```
+
+四个方法：`PayByPrime`、`Refund`、`QueryRecords`（另有翻页合并的 `QueryAllRecords`）、`TradeHistory`。只做调用与结构体，TapPay 返回码在 `resp.Status` 原样返回，非 0 不是 Go error，由使用方分类；不重试。
+
+| 错误 | 含义 |
+|---|---|
+| `*tappay.NotConnectedError` / `errors.Is(err, tappay.ErrNotConnected)` | 没连上（域名解析、建连、TLS 握手、代理连接失败），请求确定没发出 |
+| `*tappay.OutcomeUnknownError` / `errors.Is(err, tappay.ErrOutcomeUnknown)` | 请求可能已发出，结果不明（读超时、连接中途断开、2xx 但响应读不完或不是 JSON） |
+| `*tappay.HTTPError`，5xx 时 `errors.Is(err, tappay.ErrServerError)` | HTTP 非 2xx；4xx / 3xx 不匹配任何哨兵值 |
+| `tappay.ErrInvalidRequest` | 缺必填字段，本地拦截未发请求 |
+
 ## 覆盖范围
 
 只覆盖 PayPay 的网页支付产品（Web Payment），即时扣款；App 端通过同一接口返回的 `deeplink` 与 `APP_DEEP_LINK` 回跳覆盖。预授权与捕获、原生支付、动态二维码、请求付款、持续扣款暂未实现，欢迎按同样结构补充。
@@ -146,7 +168,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 go test -race -cover ./...
 ```
 
-全部单测用 `httptest` 本地服务器，不访问 PayPay。官方两组 HMAC 签名测试向量固定在 `paypay/sign_test.go`，改签名逻辑时它们必须仍然通过。
+全部单测用 `httptest` 本地服务器，不访问 PayPay 与 TapPay。官方两组 HMAC 签名测试向量固定在 `paypay/sign_test.go`，改签名逻辑时它们必须仍然通过。
 
 另有四个沙盒测试（`paypay/sandbox_*_test.go`，构建标签 `sandbox`，普通 `go test` 不会跑），对真实沙盒验证建码、付款、退款、作废、取消与同单号再建的语义，需要人在 PayPay App 开发者模式里扫码付款：
 
@@ -162,13 +184,20 @@ PAYMENT_PAYPAY_API_KEY=... PAYMENT_PAYPAY_API_SECRET=... PAYMENT_PAYPAY_MERCHANT
 ```
 lionpay/
 ├── go.mod
-└── paypay/
-    ├── sign.go       HMAC 签名
-    ├── client.go     Client、环境、选项（含回调来源 IP 追加）、统一传输
-    ├── errors.go     APIError / TransportError / IsRetryable
-    ├── payment.go    创建付款码、查单、作废、取消
-    ├── refund.go     退款、查退款
-    └── webhook.go    回调解析、来源 IP 名单
+├── paypay/
+│   ├── sign.go       HMAC 签名
+│   ├── client.go     Client、环境、选项（含回调来源 IP 追加）、统一传输
+│   ├── errors.go     APIError / TransportError / IsRetryable
+│   ├── payment.go    创建付款码、查单、作废、取消
+│   ├── refund.go     退款、查退款
+│   └── webhook.go    回调解析、来源 IP 名单
+└── tappay/
+    ├── client.go     Client、环境、选项、统一传输（含 httptrace 判定是否发出）
+    ├── errors.go     NotConnectedError / OutcomeUnknownError / HTTPError
+    ├── types.go      状态常量、卡片信息、调试日志脱敏
+    ├── payment.go    Pay by Prime
+    ├── refund.go     退款
+    └── record.go     交易查询（含翻页）、操作历史
 ```
 
 新增渠道时按同样方式建子包；跨渠道的公共抽象等出现第二个渠道再提。
