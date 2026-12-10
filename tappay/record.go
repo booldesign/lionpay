@@ -101,6 +101,11 @@ type TradeRecord struct {
 	CardInfo          CardInfo   `json:"card_info"`
 	BankResultCode    FlexString `json:"bank_result_code"`
 	BankResultMsg     string     `json:"bank_result_msg"`
+
+	// TransactionCompleteMillis 是交易完成时间（毫秒）。走 3D 验证的交易是验证通过、授权完成的时间，
+	// 比 Time 晚出验证所花的时间；还没完成的交易为 0。沙盒实测（2026-12-09）：
+	// 当场成功、没走验证页的交易也可能是 0，取付款时间时要退回 Time。
+	TransactionCompleteMillis int64 `json:"transaction_complete_millis"`
 }
 
 // QueryRecordsResponse 是交易查询响应。Status 为 StatusSuccess 或 StatusNoMoreRecords 都是正常结果，

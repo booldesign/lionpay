@@ -123,7 +123,7 @@ func TestQueryRecords_DecodesRecords(t *testing.T) {
 	  "trade_records":[
 	    {"rec_trade_id":"D1","merchant_id":"merchant_for_test","order_number":"P1","bank_transaction_id":"LTWP1-1","bank_order_number":"BO1",
 	     "record_status":2,"amount":700,"original_amount":1000,"refunded_amount":300,"currency":"TWD","is_captured":true,
-	     "cap_millis":1764475300000,"time":1764475200000,"payment_method":"direct_pay","three_domain_secure":true,"auth_code":"A1",
+	     "cap_millis":1764475300000,"time":1764475200000,"transaction_complete_millis":1764475210000,"payment_method":"direct_pay","three_domain_secure":true,"auth_code":"A1",
 	     "details":"LION0001","bank_result_code":"00","bank_result_msg":"ok","card_info":{"last_four":"4242","funding":"0"},
 	     "cardholder":{"name":"x","email":"y"}},
 	    {"rec_trade_id":"D2","record_status":-1,"amount":1000,"original_amount":1000,"refunded_amount":0,"is_captured":false}
@@ -139,11 +139,11 @@ func TestQueryRecords_DecodesRecords(t *testing.T) {
 	a := r.TradeRecords[0]
 	if a.RecTradeID != "D1" || a.MerchantID != testMerchantID || a.OrderNumber != "P1" || a.BankTransactionID != "LTWP1-1" ||
 		a.RecordStatus != RecordStatusPartialRefunded || a.Amount != 700 || a.OriginalAmount != 1000 || a.RefundedAmount != 300 ||
-		!a.IsCaptured || a.CapMillis != 1764475300000 || a.Time != 1764475200000 || !a.ThreeDomainSecure ||
+		!a.IsCaptured || a.CapMillis != 1764475300000 || a.Time != 1764475200000 || a.TransactionCompleteMillis != 1764475210000 || !a.ThreeDomainSecure ||
 		a.Currency != "TWD" || a.PaymentMethod != "direct_pay" || a.BankResultCode != "00" || a.CardInfo.LastFour != "4242" {
 		t.Fatalf("record[0]: %+v", a)
 	}
-	if b := r.TradeRecords[1]; b.RecordStatus != RecordStatusError || b.IsCaptured {
+	if b := r.TradeRecords[1]; b.RecordStatus != RecordStatusError || b.IsCaptured || b.TransactionCompleteMillis != 0 {
 		t.Fatalf("record[1]: %+v", b)
 	}
 }
