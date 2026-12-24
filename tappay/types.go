@@ -9,7 +9,7 @@ import (
 // 响应外层 status 的两个特殊值。其余非 0 值都是 TapPay 的错误码，原样交给调用方分类。
 const (
 	StatusSuccess = 0
-	// StatusNoMoreRecords 只出现在交易查询：当前条件下没有更多记录。不是错误，这时响应里仍可能带着记录。
+	// StatusNoMoreRecords 只出现在交易查询和对账查询：当前条件下没有更多记录（列表到底）。不是错误，这时响应里仍可能带着记录。
 	StatusNoMoreRecords = 2
 )
 

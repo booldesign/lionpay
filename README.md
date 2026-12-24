@@ -5,7 +5,7 @@
 | 子包 | 渠道 | 状态 |
 |---|---|---|
 | `paypay` | PayPay Open Payment API（Web Payment / Web Cashier） | 可用 |
-| `tappay` | TapPay 后端接口（Direct Pay 信用卡：扣款、退款、交易查询、操作历史） | 可用 |
+| `tappay` | TapPay 后端接口（Direct Pay 信用卡：扣款、退款、交易查询、操作历史、对账查询） | 可用 |
 
 ## 风格约定
 
@@ -149,14 +149,14 @@ defer cancel()
 resp, err := cli.PayByPrime(ctx, tappay.PayByPrimeRequest{Prime: prime, Amount: 1200, /* ... */})
 ```
 
-四个方法：`PayByPrime`、`Refund`、`QueryRecords`（另有翻页合并的 `QueryAllRecords`）、`TradeHistory`。只做调用与结构体，TapPay 返回码在 `resp.Status` 原样返回，非 0 不是 Go error，由使用方分类；不重试。
+五个方法：`PayByPrime`、`Refund`、`QueryRecords`（另有翻页合并的 `QueryAllRecords`）、`TradeHistory`、`Reconciliation`（对账查询，只查一页；一笔交易可以有请款和若干退款多行，不提供翻页合并）。只做调用与结构体，TapPay 返回码在 `resp.Status` 原样返回，非 0 不是 Go error，由使用方分类；不重试。
 
 | 错误 | 含义 |
 |---|---|
 | `*tappay.NotConnectedError` / `errors.Is(err, tappay.ErrNotConnected)` | 没连上（域名解析、建连、TLS 握手、代理连接失败），请求确定没发出 |
 | `*tappay.OutcomeUnknownError` / `errors.Is(err, tappay.ErrOutcomeUnknown)` | 请求可能已发出，结果不明（读超时、连接中途断开、2xx 但响应读不完或不是 JSON） |
 | `*tappay.HTTPError`，5xx 时 `errors.Is(err, tappay.ErrServerError)` | HTTP 非 2xx；4xx / 3xx 不匹配任何哨兵值 |
-| `tappay.ErrInvalidRequest` | 缺必填字段，本地拦截未发请求 |
+| `tappay.ErrInvalidRequest` | 缺必填字段或取值明显不对，本地拦截未发请求 |
 
 ## 覆盖范围
 
@@ -197,7 +197,8 @@ lionpay/
     ├── types.go      状态常量、卡片信息、调试日志脱敏
     ├── payment.go    Pay by Prime
     ├── refund.go     退款
-    └── record.go     交易查询（含翻页）、操作历史
+    ├── record.go     交易查询（含翻页）、操作历史
+    └── reconciliation.go  对账查询
 ```
 
 新增渠道时按同样方式建子包；跨渠道的公共抽象等出现第二个渠道再提。
