@@ -35,15 +35,16 @@ const (
 	HostSandbox    = "https://sandbox.tappaysdk.com"
 	HostProduction = "https://prod.tappaysdk.com"
 
-	PathPayByPrime   = "/tpc/payment/pay-by-prime"
-	PathRefund       = "/tpc/transaction/refund"
-	PathRecord       = "/tpc/transaction/query"
-	PathTradeHistory = "/tpc/transaction/trade-history"
+	PathPayByPrime     = "/tpc/payment/pay-by-prime"
+	PathRefund         = "/tpc/transaction/refund"
+	PathRecord         = "/tpc/transaction/query"
+	PathTradeHistory   = "/tpc/transaction/trade-history"
+	PathReconciliation = "/tpc/transaction/reconciliation"
 
 	// DefaultTimeout 是 ctx 没有截止时间时每次调用的超时。官方建议 30 秒（银行高峰期处理慢）。
 	DefaultTimeout = 30 * time.Second
 
-	// maxResponseBytes 是响应体读取上限。交易查询每页最多 200 条，正常远小于这个值；
+	// maxResponseBytes 是响应体读取上限。交易查询、对账查询每页最多 200 条，正常远小于这个值；
 	// 超过时不截断解析，按结果不明返回。
 	maxResponseBytes = 8 << 20
 	// maxErrorBodyBytes 是 HTTPError 里保留的响应体长度上限（按 UTF-8 字符边界截断）。

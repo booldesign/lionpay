@@ -20,7 +20,7 @@ var (
 	ErrServerError = errors.New("tappay: http 5xx")
 )
 
-// ErrInvalidRequest 表示请求在本地校验没通过（缺必填字段），请求没有发出。
+// ErrInvalidRequest 表示请求在本地校验没通过（缺必填字段，或取值明显不对），请求没有发出。
 // 它是调用方代码问题，不属于上面三种网络结果。
 var ErrInvalidRequest = errors.New("tappay: invalid request")
 
